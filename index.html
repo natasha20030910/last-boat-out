@@ -1,0 +1,55 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Last Boat Out</title>
+  <style>
+    body {
+      background: #102b38;
+      color: #f4f1e8;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      padding: 40px 20px;
+    }
+    h1 { font-size: 2rem; }
+    p { color: #c5d5d9; }
+    #status {
+      margin: 30px auto;
+      padding: 18px;
+      border: 1px solid #64818a;
+      border-radius: 12px;
+      max-width: 320px;
+    }
+  </style>
+</head>
+<body>
+  <h1>⚓ The Last Boat Out</h1>
+  <p>Eight people. One boat. Not enough time.</p>
+  <div id="status">Connecting to harbour control...</div>
+
+  <script type="module">
+    import { createClient } from
+      'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
+
+    const supabase = createClient(
+      'https://ccyycxkpkmqalsphubrj.supabase.co',
+      'sb_publishable_JU0Ycz0zEbkrUpSAYHWfuA_N0pZzb5x'
+    );
+
+    const status = document.getElementById('status');
+
+    const { data, error } = await supabase
+      .from('rooms')
+      .select('id')
+      .limit(1);
+
+    if (error) {
+      status.textContent = 'Connection error: ' + error.message;
+    } else {
+      status.textContent = '⚓ Connected to harbour control!';
+    }
+  </script>
+</body>
+</html>
