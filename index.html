@@ -5,6 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Last Boat Out</title>
+
 <style>
   body {
     background: #102b38;
@@ -12,15 +13,19 @@
     font-family: Arial, sans-serif;
     text-align: center;
     padding: 25px 15px;
+    margin: 0;
   }
+
   h1 { font-size: 2rem; }
+
   .panel {
     background: #1b3b49;
     border-radius: 14px;
     padding: 20px;
     margin: 18px auto;
-    max-width: 400px;
+    max-width: 420px;
   }
+
   input {
     box-sizing: border-box;
     width: 100%;
@@ -30,6 +35,7 @@
     border: 0;
     font-size: 16px;
   }
+
   button {
     background: #e5b95c;
     color: #102b38;
@@ -40,50 +46,128 @@
     margin-top: 8px;
     font-size: 16px;
     font-weight: bold;
+    cursor: pointer;
   }
-  #status { margin: 20px; color: #e5b95c; }
-  #roomCode { font-size: 36px; letter-spacing: 5px; }
+
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  #status {
+    margin: 20px;
+    color: #e5b95c;
+    min-height: 24px;
+  }
+
+  #roomCode {
+    font-size: 36px;
+    letter-spacing: 5px;
+    font-weight: bold;
+  }
+
   .crew {
     text-align: left;
-    padding: 10px;
+    padding: 12px 5px;
     border-bottom: 1px solid #49636c;
   }
+
+  .crew strong {
+    display: block;
+    margin-bottom: 5px;
+  }
+
+  .station {
+    color: #e5b95c;
+    font-size: 14px;
+  }
+
   .hidden { display: none; }
+
+  .note {
+    color: #c6d1d2;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .count {
+    font-size: 20px;
+    font-weight: bold;
+  }
 </style>
 </head>
+
 <body>
 
 <h1>⚓ The Last Boat Out</h1>
-<p>Eight people. One boat. Not enough time.</p>
+<p>Eight stations. One boat. Not enough time.</p>
 
 <div id="lobby">
+
   <div class="panel">
     <h2>Create a game</h2>
-    <input id="captainName" placeholder="Your name" maxlength="30">
+    <input
+      id="captainName"
+      placeholder="Your name"
+      maxlength="30"
+    >
     <button id="createButton">Create Game</button>
   </div>
 
   <div class="panel">
     <h2>Join a game</h2>
-    <input id="playerName" placeholder="Your name" maxlength="30">
-    <input id="joinCode" placeholder="Six-character room code"
-           maxlength="6" style="text-transform:uppercase">
+    <input
+      id="playerName"
+      placeholder="Your name"
+      maxlength="30"
+    >
+    <input
+      id="joinCode"
+      placeholder="Six-character room code"
+      maxlength="6"
+      style="text-transform:uppercase"
+    >
     <button id="joinButton">Join Crew</button>
   </div>
+
 </div>
 
 <div id="waitingRoom" class="panel hidden">
+
   <h2>Your room code</h2>
   <div id="roomCode"></div>
-  <p>Share this code with your crew.</p>
+  <p class="note">Share this code with your crew.</p>
+
   <h2>Crew aboard</h2>
   <div id="crewList"></div>
-  <p id="crewCount"></p>
+
+  <p id="crewCount" class="count"></p>
+
+  <p id="waitingMessage" class="note">
+    Stations will be assigned when the captain starts the game.
+  </p>
+
+  <div id="captainControls" class="hidden">
+    <button id="startButton" disabled>
+      Start Game
+    </button>
+    <p class="note">
+      You need at least four crew members to depart.
+    </p>
+  </div>
+
+</div>
+
+<div id="gameStarted" class="panel hidden">
+  <h2>🚢 Departure!</h2>
+  <p>The crew has been assigned their stations.</p>
+  <div id="finalCrewList"></div>
 </div>
 
 <div id="status">Connecting to harbour control...</div>
 
 <script type="module">
+
 import { createClient } from
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
 
@@ -92,120 +176,252 @@ const supabase = createClient(
   'sb_publishable_JU0Ycz0zEbkrUpSAYHWfuA_N0pZzb5x'
 );
 
-const status = document.getElementById('status');
+// Game session information
+let currentRoomCode = null;
+let isCaptain = false;
+let refreshTimer = null;
+let refreshInProgress = false;
+let gameHasStarted = false;
+
+// Page elements
 const lobby = document.getElementById('lobby');
 const waitingRoom = document.getElementById('waitingRoom');
-const roomCodeDisplay = document.getElementById('roomCode');
-const crewList = document.getElementById('crewList');
-const crewCount = document.getElementById('crewCount');
+const gameStarted = document.getElementById('gameStarted');
+const status = document.getElementById('status');
 
-let currentRoomCode = null;
-let refreshTimer = null;
+const createButton = document.getElementById('createButton');
+const joinButton = document.getElementById('joinButton');
+const startButton = document.getElementById('startButton');
 
-function showError(message) {
-  status.textContent = '⚠️ ' + message;
+function showStatus(message) {
+  status.textContent = message;
 }
 
-async function joinCrew(code, name) {
-  const { data, error } = await supabase.rpc('join_room', {
-    p_room_code: code,
-    p_player_name: name
-  });
+function showWaitingRoom(roomCode, captain) {
+  currentRoomCode = roomCode;
+  isCaptain = captain;
 
-  if (error) throw error;
-
-  if (!data || !data.length) {
-    throw new Error('No player details returned.');
-  }
-
-  return data[0];
-}
-
-async function enterWaitingRoom(code) {
-  currentRoomCode = code;
   lobby.classList.add('hidden');
   waitingRoom.classList.remove('hidden');
-  roomCodeDisplay.textContent = code;
-  status.textContent = '⚓ You are aboard!';
 
-  await refreshCrew();
+  document.getElementById('roomCode').textContent = roomCode;
+
+  if (isCaptain) {
+    document.getElementById('captainControls')
+      .classList.remove('hidden');
+  }
+
+  showStatus('Connected to harbour control.');
+
+  refreshCrew();
 
   if (refreshTimer) clearInterval(refreshTimer);
+
   refreshTimer = setInterval(refreshCrew, 2000);
 }
 
-async function refreshCrew() {
-  if (!currentRoomCode) return;
-
-  const { data, error } = await supabase.rpc('get_room_crew', {
-    p_room_code: currentRoomCode
-  });
-
-  if (error) {
-    showError(error.message);
-    return;
-  }
-
-  crewList.replaceChildren();
-
-  data.forEach((player, index) => {
-    const item = document.createElement('div');
-    item.className = 'crew';
-    item.textContent =
-      (index + 1) + '. ' + player.player_name +
-      ' — ' + player.station;
-    crewList.appendChild(item);
-  });
-
-  crewCount.textContent = data.length + ' / 8 crew aboard';
-}
-
-document.getElementById('createButton').onclick = async () => {
-  const name = document.getElementById('captainName').value.trim();
+// CREATE GAME
+createButton.addEventListener('click', async () => {
+  const name = document.getElementById('captainName')
+    .value.trim();
 
   if (!name) {
-    showError('Please enter your name.');
+    showStatus('Please enter your name.');
     return;
   }
 
-  status.textContent = 'Creating your boat...';
+  createButton.disabled = true;
+  showStatus('Creating your boat...');
 
   try {
-    const { data, error } = await supabase.rpc('create_room');
+    const { data, error } =
+      await supabase.rpc('create_room');
 
     if (error) throw error;
-    if (!data || !data.length) throw new Error('No room created.');
 
-    const code = data[0].new_room_code;
+    const roomCode = data[0].new_room_code;
 
-    await joinCrew(code, name);
-    await enterWaitingRoom(code);
+    const { error: joinError } =
+      await supabase.rpc('join_room', {
+        p_room_code: roomCode,
+        p_player_name: name
+      });
+
+    if (joinError) throw joinError;
+
+    showWaitingRoom(roomCode, true);
 
   } catch (error) {
-    showError(error.message);
+    showStatus('Error: ' + error.message);
+  } finally {
+    createButton.disabled = false;
   }
-};
+});
 
-document.getElementById('joinButton').onclick = async () => {
-  const name = document.getElementById('playerName').value.trim();
-  const code = document.getElementById('joinCode').value.trim().toUpperCase();
+// JOIN GAME
+joinButton.addEventListener('click', async () => {
+  const name = document.getElementById('playerName')
+    .value.trim();
 
-  if (!name || !code) {
-    showError('Please enter your name and room code.');
+  const roomCode = document.getElementById('joinCode')
+    .value.trim().toUpperCase();
+
+  if (!name || !roomCode) {
+    showStatus('Please enter your name and room code.');
     return;
   }
 
-  status.textContent = 'Joining the crew...';
+  joinButton.disabled = true;
+  showStatus('Joining the crew...');
 
   try {
-    await joinCrew(code, name);
-    await enterWaitingRoom(code);
-  } catch (error) {
-    showError(error.message);
-  }
-};
+    const { error } = await supabase.rpc('join_room', {
+      p_room_code: roomCode,
+      p_player_name: name
+    });
 
-status.textContent = '⚓ Connected to harbour control!';
+    if (error) throw error;
+
+    showWaitingRoom(roomCode, false);
+
+  } catch (error) {
+    showStatus('Error: ' + error.message);
+  } finally {
+    joinButton.disabled = false;
+  }
+});
+
+// REFRESH CREW LIST
+async function refreshCrew() {
+  if (!currentRoomCode || refreshInProgress) return;
+
+  refreshInProgress = true;
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'get_room_crew',
+      { p_room_code: currentRoomCode }
+    );
+
+    if (error) throw error;
+
+    const crewList = document.getElementById('crewList');
+    const finalCrewList = document.getElementById('finalCrewList');
+
+    crewList.innerHTML = '';
+    finalCrewList.innerHTML = '';
+
+    const crew = data || [];
+
+    document.getElementById('crewCount').textContent =
+      crew.length + ' / 8 crew aboard';
+
+    const assigned = crew.length > 0 &&
+      crew.every(player =>
+        player.station &&
+        player.station !== 'Station assigned at departure'
+      );
+
+    if (assigned) {
+      gameHasStarted = true;
+
+      waitingRoom.classList.add('hidden');
+      gameStarted.classList.remove('hidden');
+
+      document.getElementById('waitingMessage')
+        .textContent = 'The boat has departed.';
+
+      crew.forEach(player => {
+        const item = document.createElement('div');
+        item.className = 'crew';
+
+        const name = document.createElement('strong');
+        name.textContent = player.player_name;
+
+        const station = document.createElement('div');
+        station.className = 'station';
+        station.textContent = player.station;
+
+        item.appendChild(name);
+        item.appendChild(station);
+        finalCrewList.appendChild(item);
+      });
+
+      showStatus('All stations assigned. Departure confirmed!');
+
+      if (refreshTimer) {
+        clearInterval(refreshTimer);
+        refreshTimer = null;
+      }
+
+      return;
+    }
+
+    crew.forEach(player => {
+      const item = document.createElement('div');
+      item.className = 'crew';
+
+      const name = document.createElement('strong');
+      name.textContent = player.player_name;
+
+      const station = document.createElement('div');
+      station.className = 'station';
+      station.textContent =
+        player.station || 'Station assigned at departure';
+
+      item.appendChild(name);
+      item.appendChild(station);
+      crewList.appendChild(item);
+    });
+
+    const canStart =
+      crew.length >= 4 && crew.length <= 8;
+
+    startButton.disabled = !isCaptain || !canStart;
+
+    if (isCaptain && crew.length < 4) {
+      showStatus(
+        'Waiting for more crew. At least four are needed.'
+      );
+    } else if (crew.length >= 4) {
+      showStatus('Crew ready. The captain can start the game.');
+    }
+
+  } catch (error) {
+    showStatus('Could not refresh crew: ' + error.message);
+  } finally {
+    refreshInProgress = false;
+  }
+}
+
+// START GAME
+startButton.addEventListener('click', async () => {
+  if (!isCaptain || !currentRoomCode) return;
+
+  startButton.disabled = true;
+  showStatus('Preparing the boat for departure...');
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'start_room',
+      { p_room_code: currentRoomCode }
+    );
+
+    if (error) throw error;
+
+    showStatus(data || 'Game started!');
+
+    await refreshCrew();
+
+  } catch (error) {
+    showStatus('Could not start: ' + error.message);
+    startButton.disabled = false;
+    await refreshCrew();
+  }
+});
+
 </script>
+
 </body>
 </html>
+
