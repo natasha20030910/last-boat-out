@@ -2,54 +2,210 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>The Last Boat Out</title>
-  <style>
-    body {
-      background: #102b38;
-      color: #f4f1e8;
-      font-family: Arial, sans-serif;
-      text-align: center;
-      padding: 40px 20px;
-    }
-    h1 { font-size: 2rem; }
-    p { color: #c5d5d9; }
-    #status {
-      margin: 30px auto;
-      padding: 18px;
-      border: 1px solid #64818a;
-      border-radius: 12px;
-      max-width: 320px;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Last Boat Out</title>
+<style>
+  body {
+    background: #102b38;
+    color: #f4f1e8;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    padding: 25px 15px;
+  }
+  h1 { font-size: 2rem; }
+  .panel {
+    background: #1b3b49;
+    border-radius: 14px;
+    padding: 20px;
+    margin: 18px auto;
+    max-width: 400px;
+  }
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 13px;
+    margin: 8px 0;
+    border-radius: 7px;
+    border: 0;
+    font-size: 16px;
+  }
+  button {
+    background: #e5b95c;
+    color: #102b38;
+    border: 0;
+    border-radius: 7px;
+    padding: 14px;
+    width: 100%;
+    margin-top: 8px;
+    font-size: 16px;
+    font-weight: bold;
+  }
+  #status { margin: 20px; color: #e5b95c; }
+  #roomCode { font-size: 36px; letter-spacing: 5px; }
+  .crew {
+    text-align: left;
+    padding: 10px;
+    border-bottom: 1px solid #49636c;
+  }
+  .hidden { display: none; }
+</style>
 </head>
 <body>
-  <h1>⚓ The Last Boat Out</h1>
-  <p>Eight people. One boat. Not enough time.</p>
-  <div id="status">Connecting to harbour control...</div>
 
-  <script type="module">
-    import { createClient } from
-      'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
+<h1>⚓ The Last Boat Out</h1>
+<p>Eight people. One boat. Not enough time.</p>
 
-    const supabase = createClient(
-      'https://ccyycxkpkmqalsphubrj.supabase.co',
-      'sb_publishable_JU0Ycz0zEbkrUpSAYHWfuA_N0pZzb5x'
-    );
+<div id="lobby">
+  <div class="panel">
+    <h2>Create a game</h2>
+    <input id="captainName" placeholder="Your name" maxlength="30">
+    <button id="createButton">Create Game</button>
+  </div>
 
-    const status = document.getElementById('status');
+  <div class="panel">
+    <h2>Join a game</h2>
+    <input id="playerName" placeholder="Your name" maxlength="30">
+    <input id="joinCode" placeholder="Six-character room code"
+           maxlength="6" style="text-transform:uppercase">
+    <button id="joinButton">Join Crew</button>
+  </div>
+</div>
 
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('id')
-      .limit(1);
+<div id="waitingRoom" class="panel hidden">
+  <h2>Your room code</h2>
+  <div id="roomCode"></div>
+  <p>Share this code with your crew.</p>
+  <h2>Crew aboard</h2>
+  <div id="crewList"></div>
+  <p id="crewCount"></p>
+</div>
 
-    if (error) {
-      status.textContent = 'Connection error: ' + error.message;
-    } else {
-      status.textContent = '⚓ Connected to harbour control!';
-    }
-  </script>
+<div id="status">Connecting to harbour control...</div>
+
+<script type="module">
+import { createClient } from
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
+
+const supabase = createClient(
+  'https://ccyycxkpkmqalsphubrj.supabase.co',
+  'sb_publishable_JU0Ycz0zEbkrUpSAYHWfuA_N0pZzb5x'
+);
+
+const status = document.getElementById('status');
+const lobby = document.getElementById('lobby');
+const waitingRoom = document.getElementById('waitingRoom');
+const roomCodeDisplay = document.getElementById('roomCode');
+const crewList = document.getElementById('crewList');
+const crewCount = document.getElementById('crewCount');
+
+let currentRoomCode = null;
+let refreshTimer = null;
+
+function showError(message) {
+  status.textContent = '⚠️ ' + message;
+}
+
+async function joinCrew(code, name) {
+  const { data, error } = await supabase.rpc('join_room', {
+    p_room_code: code,
+    p_player_name: name
+  });
+
+  if (error) throw error;
+
+  if (!data || !data.length) {
+    throw new Error('No player details returned.');
+  }
+
+  return data[0];
+}
+
+async function enterWaitingRoom(code) {
+  currentRoomCode = code;
+  lobby.classList.add('hidden');
+  waitingRoom.classList.remove('hidden');
+  roomCodeDisplay.textContent = code;
+  status.textContent = '⚓ You are aboard!';
+
+  await refreshCrew();
+
+  if (refreshTimer) clearInterval(refreshTimer);
+  refreshTimer = setInterval(refreshCrew, 2000);
+}
+
+async function refreshCrew() {
+  if (!currentRoomCode) return;
+
+  const { data, error } = await supabase.rpc('get_room_crew', {
+    p_room_code: currentRoomCode
+  });
+
+  if (error) {
+    showError(error.message);
+    return;
+  }
+
+  crewList.replaceChildren();
+
+  data.forEach((player, index) => {
+    const item = document.createElement('div');
+    item.className = 'crew';
+    item.textContent =
+      (index + 1) + '. ' + player.player_name +
+      ' — ' + player.station;
+    crewList.appendChild(item);
+  });
+
+  crewCount.textContent = data.length + ' / 8 crew aboard';
+}
+
+document.getElementById('createButton').onclick = async () => {
+  const name = document.getElementById('captainName').value.trim();
+
+  if (!name) {
+    showError('Please enter your name.');
+    return;
+  }
+
+  status.textContent = 'Creating your boat...';
+
+  try {
+    const { data, error } = await supabase.rpc('create_room');
+
+    if (error) throw error;
+    if (!data || !data.length) throw new Error('No room created.');
+
+    const code = data[0].new_room_code;
+
+    await joinCrew(code, name);
+    await enterWaitingRoom(code);
+
+  } catch (error) {
+    showError(error.message);
+  }
+};
+
+document.getElementById('joinButton').onclick = async () => {
+  const name = document.getElementById('playerName').value.trim();
+  const code = document.getElementById('joinCode').value.trim().toUpperCase();
+
+  if (!name || !code) {
+    showError('Please enter your name and room code.');
+    return;
+  }
+
+  status.textContent = 'Joining the crew...';
+
+  try {
+    await joinCrew(code, name);
+    await enterWaitingRoom(code);
+  } catch (error) {
+    showError(error.message);
+  }
+};
+
+status.textContent = '⚓ Connected to harbour control!';
+</script>
 </body>
 </html>
